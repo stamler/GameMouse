@@ -152,9 +152,16 @@
     <button id="resume">Resume now</button></div>
 
   <section class="card live">
-    <svg width="470" height="130" viewBox="0 0 470 130" role="img" aria-label="Live controller state">
+    <svg width="470" height="162" viewBox="0 0 470 162" role="img" aria-label="Live controller state">
+      <!-- triggers and shoulder buttons, Select and Start -->
+      <rect class="pad" id="b10" x="22" y="6" width="36" height="20" rx="6"/><text class="lbl" x="40" y="16">L2</text>
+      <rect class="pad" id="b8" x="62" y="6" width="36" height="20" rx="6"/><text class="lbl" x="80" y="16">L</text>
+      <rect class="pad" id="b12" x="187" y="6" width="42" height="20" rx="10"/><text class="lbl" x="208" y="16">Select</text>
+      <rect class="pad" id="b13" x="236" y="6" width="42" height="20" rx="10"/><text class="lbl" x="257" y="16">Start</text>
+      <rect class="pad" id="b9" x="367" y="6" width="36" height="20" rx="6"/><text class="lbl" x="385" y="16">R</text>
+      <rect class="pad" id="b11" x="407" y="6" width="36" height="20" rx="6"/><text class="lbl" x="425" y="16">R2</text>
       <!-- d-pad -->
-      <g transform="translate(60,58)">
+      <g transform="translate(60,90)">
         <rect class="pad" id="b4" x="-11" y="-36" width="22" height="26" rx="5"/>
         <rect class="pad" id="b5" x="-11" y="10" width="22" height="26" rx="5"/>
         <rect class="pad" id="b6" x="-36" y="-11" width="26" height="22" rx="5"/>
@@ -162,16 +169,16 @@
         <text class="cap" y="62">Arrow keys</text>
       </g>
       <!-- sticks -->
-      <g transform="translate(175,58)">
+      <g transform="translate(175,90)">
         <circle class="ring" r="40"/><circle class="dz" id="dz0" r="5"/><circle class="nub" id="nub0" r="9"/>
         <text class="cap" y="62">Left stick</text>
       </g>
-      <g transform="translate(290,58)">
+      <g transform="translate(290,90)">
         <circle class="ring" r="40"/><circle class="dz" id="dz1" r="5"/><circle class="nub" id="nub1" r="9"/>
         <text class="cap" y="62">Right stick</text>
       </g>
       <!-- face buttons: positions south, east, west, north -->
-      <g transform="translate(405,58)">
+      <g transform="translate(405,90)">
         <circle class="pad" id="b0" cy="27" r="14"/><text class="lbl" id="l0" y="27">B</text>
         <circle class="pad" id="b1" cx="27" r="14"/><text class="lbl" id="l1" x="27">A</text>
         <circle class="pad" id="b2" cx="-27" r="14"/><text class="lbl" id="l2" x="-27">Y</text>
@@ -538,7 +545,7 @@ async function poll() {
   $("#status").classList.toggle("on", l.connected);
   $("#statusText").textContent = l.connected ? l.name : "No controller found";
   $("#trust").classList.toggle("show", !l.trusted);
-  for (let i = 0; i < 8; i++) $("#b" + i).classList.toggle("lit", !!(l.buttons >> i & 1));
+  for (let i = 0; i < 14; i++) $("#b" + i).classList.toggle("lit", !!(l.buttons >> i & 1));
   for (let i = 0; i < BUTTONS.length; i++) $("#bind" + i)?.classList.toggle("lit", !!(l.buttons >> i & 1));
   $$("[data-stick]").forEach((card, i) => {
     const x = l.axes[i * 2], y = -l.axes[i * 2 + 1], mag = Math.min(1, Math.hypot(x, y));
