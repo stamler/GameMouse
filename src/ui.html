@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GameMouse</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f4f1; --card: #ffffff; --ink: #1b1c1f; --muted: #6c6f78; --line: #e3e3de;
+    --track: #e6e6e1; --accent: #3d5afe; --accent-ink: #ffffff; --ok: #1f9d55; --warn: #c2410c;
+    --warn-bg: #fff3e8; --lit: #3d5afe;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #131417; --card: #1c1e23; --ink: #ececf0; --muted: #9296a1; --line: #2b2e36;
+      --track: #30333c; --accent: #7c8cff; --accent-ink: #10111a; --ok: #4ade80; --warn: #fdba74;
+      --warn-bg: #3a2414; --lit: #7c8cff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 20px 48px; }
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
+  h1 { font-size: 22px; font-weight: 650; letter-spacing: -0.02em; margin: 0; }
+  h2 { font-size: 13px; font-weight: 600; margin: 0 0 14px; letter-spacing: 0.01em; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 99px;
+    background: var(--card); border: 1px solid var(--line); color: var(--muted); font-size: 12.5px;
+    max-width: 340px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+  .pill.on { color: var(--ink); } .pill.on .dot { background: var(--ok); }
+  .spacer { flex: 1; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+  @media (max-width: 680px) {
+    .grid { grid-template-columns: 1fr; }
+    main { padding: 16px 14px 20px; }
+    .held { flex-direction: row; width: 100%; } .held .chip { flex: 1; }
+  }
+  .banner {
+    background: var(--warn-bg); color: var(--warn); border-radius: 12px; padding: 12px 16px;
+    margin-bottom: 14px; display: none;
+  }
+  .banner.show { display: block; }
+  .banner b { font-weight: 600; }
+
+  /* Switch */
+  .switch { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; user-select: none; }
+  .switch input { position: absolute; opacity: 0; }
+  .switch i {
+    width: 38px; height: 22px; border-radius: 99px; background: var(--track); position: relative;
+    transition: background .15s;
+  }
+  .switch i::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%;
+    background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s;
+  }
+  .switch input:checked + i { background: var(--accent); }
+  .switch input:checked + i::after { transform: translateX(16px); }
+  .switch input:focus-visible + i { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* Live view */
+  .live { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
+  .live svg { display: block; max-width: 100%; height: auto; }
+  .pad { fill: var(--track); } .pad.lit { fill: var(--lit); }
+  .ring { fill: none; stroke: var(--line); stroke-width: 1.5; }
+  .dz { fill: var(--track); opacity: .7; }
+  .nub { fill: var(--muted); } .nub.lit { fill: var(--lit); }
+  .lbl { fill: var(--muted); font-size: 9px; font-weight: 600; text-anchor: middle; dominant-baseline: central; }
+  .lit + .lbl { fill: var(--accent-ink); }
+  .cap { fill: var(--muted); font-size: 9.5px; text-anchor: middle; }
+  .held { display: flex; flex-direction: column; gap: 8px; min-width: 150px; }
+  .chip {
+    padding: 5px 11px; border-radius: 8px; border: 1px solid var(--line); color: var(--muted);
+    font-size: 12.5px; display: flex; justify-content: space-between; gap: 10px;
+  }
+  .chip.lit { border-color: var(--accent); color: var(--ink); }
+  .chip.lit span { color: var(--accent); font-weight: 600; }
+
+  /* Settings rows */
+  .row { display: grid; grid-template-columns: 96px 1fr 76px; align-items: center; gap: 12px; margin-top: 11px; }
+  .row label { color: var(--muted); }
+  .row output { text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--accent); margin: 0; }
+  .curve { width: 100%; height: 92px; display: block; margin-bottom: 4px; }
+  .curve .axis { stroke: var(--line); stroke-width: 1; fill: none; }
+  .curve .line { stroke: var(--accent); stroke-width: 2; fill: none; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+  .curve .area { fill: var(--accent); opacity: .1; }
+  .curve .zone { fill: var(--track); opacity: .6; }
+  .curve .now { fill: var(--accent); }
+  .mode { color: var(--muted); font-weight: 400; }
+  .hint { color: var(--muted); font-size: 12px; margin: 2px 0 0; }
+  table { border-collapse: collapse; width: 100%; }
+  .bind { display: grid; grid-template-columns: 74px 1fr; align-items: center; gap: 10px; padding: 4px 0; border-top: 1px solid var(--line); }
+  .bind:first-child { border-top: 0; }
+  .bind kbd { justify-self: start; transition: background .1s, color .1s; }
+  .bind.lit kbd { background: var(--lit); color: var(--accent-ink); }
+  select {
+    font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line);
+    border-radius: 8px; padding: 4px 8px; width: 100%; min-width: 0;
+  }
+  .bind.rec select { border-color: var(--accent); }
+  td { padding: 5px 0; border-top: 1px solid var(--line); }
+  tr:first-child td { border-top: 0; }
+  td:first-child { color: var(--muted); width: 45%; }
+  kbd {
+    font: inherit; font-size: 12px; font-weight: 600; padding: 1px 7px; border-radius: 6px;
+    background: var(--track); margin-right: 3px;
+  }
+  .check { display: flex; align-items: center; gap: 9px; margin-top: 14px; }
+  .check input { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; }
+  button {
+    font: inherit; color: var(--ink); background: transparent; border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 13px; cursor: pointer;
+  }
+  button:hover { border-color: var(--muted); }
+  footer { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 16px; color: var(--muted); font-size: 12px; }
+  footer code { font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #saved { opacity: 0; transition: opacity .3s; color: var(--ok); }
+  #saved.show { opacity: 1; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>GameMouse</h1>
+    <span class="pill" id="status"><span class="dot"></span><span id="statusText">Connecting…</span></span>
+    <span class="spacer"></span>
+    <label class="switch"><input type="checkbox" data-key="enabled"><i></i><span>Enabled</span></label>
+  </header>
+
+  <div class="banner" id="trust">
+    <b>GameMouse needs Accessibility permission to move the pointer.</b>
+    Open System Settings → Privacy &amp; Security → Accessibility and switch on GameMouse
+    (or the terminal you started it from). It starts working a few seconds after you do. If GameMouse is already on in that list, switch it off and on again.
+  </div>
+  <div class="banner" id="offline"><b>GameMouse isn't running.</b> Start it again and this page will reconnect.</div>
+
+  <section class="card live">
+    <svg width="470" height="130" viewBox="0 0 470 130" role="img" aria-label="Live controller state">
+      <!-- d-pad -->
+      <g transform="translate(60,58)">
+        <rect class="pad" id="b4" x="-11" y="-36" width="22" height="26" rx="5"/>
+        <rect class="pad" id="b5" x="-11" y="10" width="22" height="26" rx="5"/>
+        <rect class="pad" id="b6" x="-36" y="-11" width="26" height="22" rx="5"/>
+        <rect class="pad" id="b7" x="10" y="-11" width="26" height="22" rx="5"/>
+        <text class="cap" y="62">Arrow keys</text>
+      </g>
+      <!-- sticks -->
+      <g transform="translate(175,58)">
+        <circle class="ring" r="40"/><circle class="dz" id="dz0" r="5"/><circle class="nub" id="nub0" r="9"/>
+        <text class="cap" y="62">Left stick</text>
+      </g>
+      <g transform="translate(290,58)">
+        <circle class="ring" r="40"/><circle class="dz" id="dz1" r="5"/><circle class="nub" id="nub1" r="9"/>
+        <text class="cap" y="62">Right stick</text>
+      </g>
+      <!-- face buttons: positions south, east, west, north -->
+      <g transform="translate(405,58)">
+        <circle class="pad" id="b0" cy="27" r="14"/><text class="lbl" id="l0" y="27">B</text>
+        <circle class="pad" id="b1" cx="27" r="14"/><text class="lbl" id="l1" x="27">A</text>
+        <circle class="pad" id="b2" cx="-27" r="14"/><text class="lbl" id="l2" x="-27">Y</text>
+        <circle class="pad" id="b3" cy="-27" r="14"/><text class="lbl" id="l3" y="-27">X</text>
+      </g>
+    </svg>
+    <div class="held">
+      <div class="chip" id="held0">Left button <span>up</span></div>
+      <div class="chip" id="held1">Right button <span>up</span></div>
+    </div>
+  </section>
+
+  <div class="grid">
+    <section class="card" data-stick="left"></section>
+    <section class="card" data-stick="right"></section>
+  </div>
+
+  <div class="grid">
+    <section class="card">
+      <h2>Arrow keys (d-pad)</h2>
+      <div class="row"><label>Repeat delay</label>
+        <input type="range" data-key="key_repeat_delay_ms" min="100" max="1000" step="10"><output></output></div>
+      <div class="row"><label>Repeat every</label>
+        <input type="range" data-key="key_repeat_interval_ms" min="10" max="200" step="5"><output></output></div>
+      <h2 style="margin-top:22px">Hold to talk</h2>
+      <div class="row"><label>Keep listening</label>
+        <input type="range" data-key="talk_release_delay_ms" min="0" max="3000" step="100"><output></output></div>
+      <p class="hint">How long dictation stays on after you let go. Press again within this time and it carries on without restarting.</p>
+      <h2 style="margin-top:22px">Advanced</h2>
+      <div class="row"><label>Update rate</label>
+        <input type="range" data-key="tick_hz" min="30" max="240" step="10"><output></output></div>
+      <label class="check"><input type="checkbox" data-key="swap_face_buttons">
+        Xbox-style labels (A at the bottom, B on the right)</label>
+      <p class="hint">Only changes the letters shown here, to match what is printed on your controller.</p>
+    </section>
+    <section class="card">
+      <h2>Buttons</h2>
+      <div id="binds"></div>
+      <p class="hint" style="margin-top:10px">Press a button on the controller to see which row it is.
+        A locked mouse button stays held so you can drag with the stick; clicking it normally unlocks it.
+        Dictation uses the microphone key; if it doesn't start, set a shortcut under System Settings → Keyboard → Dictation
+        and assign that here with "Record shortcut…".</p>
+    </section>
+  </div>
+
+  <footer>
+    <button id="reset">Reset to defaults</button>
+    <button id="quit">Quit GameMouse</button>
+    <span id="saved">Saved</span>
+    <span class="spacer"></span>
+    <code id="path"></code>
+  </footer>
+</main>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+
+// Per-stick settings: key suffix, label, slider range, and how to show the value.
+const STICK = [
+  ["max_speed", "Max speed", 100, 4000, 50, v => v + " px/s"],
+  ["deadzone", "Deadzone", 0, 0.5, 0.01, v => Math.round(v * 100) + "%"],
+  ["curve", "Acceleration", 1, 4, 0.1, v => (+v).toFixed(1) + (v == 1 ? " linear" : "×")],
+  ["smoothing_ms", "Smoothing", 0, 300, 10, v => v + " ms"],
+];
+const FORMAT = {
+  key_repeat_delay_ms: v => v + " ms",
+  key_repeat_interval_ms: v => v + " ms",
+  tick_hz: v => v + " Hz",
+  talk_release_delay_ms: v => (v / 1000).toFixed(1) + " s",
+};
+
+for (const card of $$("[data-stick]")) {
+  const side = card.dataset.stick;
+  card.innerHTML = `<h2>${side === "left" ? "Left" : "Right"} stick <span class="mode"></span></h2>
+    <svg class="curve" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      <rect class="zone" x="0" y="0" width="0" height="100"/>
+      <path class="area"/><path class="line"/>
+      <path class="axis" d="M0 99.5H100" vector-effect="non-scaling-stroke"/>
+    </svg>
+    <p class="hint"><span class="what">Pointer</span> speed by how far the stick is pushed <span class="now"></span></p>` +
+    STICK.map(([k, label, min, max, step]) => `<div class="row"><label>${label}</label>
+      <input type="range" data-key="${side}_${k}" min="${min}" max="${max}" step="${step}"><output></output></div>`).join("") +
+    (side === "right" ? `<label class="check"><input type="checkbox" data-key="right_stick_scrolls"> Scroll instead of moving the pointer</label>
+      <label class="check"><input type="checkbox" data-key="scroll_natural"> Natural scrolling (content follows the stick)</label>` : "");
+  for (const [k, , , , , f] of STICK) FORMAT[`${side}_${k}`] = f;
+}
+
+// --- Button assignment ---------------------------------------------------
+// Rows in the same order as the app's button bits. Face buttons are positions;
+// the letter shown depends on the label style.
+const BUTTONS = ["south", "east", "west", "north", "dpad_up", "dpad_down", "dpad_left", "dpad_right",
+  "l1", "r1", "l2", "r2", "select", "start", "home", "l3", "r3"];
+const BUTTON_NAMES = ["B", "A", "Y", "X", "D-pad ↑", "D-pad ↓", "D-pad ←", "D-pad →",
+  "L", "R", "L2", "R2", "Select", "Start", "Home", "L3", "R3"];
+const PRESETS = [
+  ["Mouse", [["mouse:left", "Left click"], ["mouse:right", "Right click"], ["mouse:middle", "Middle click"],
+    ["lock:left", "Lock / unlock left button"], ["lock:right", "Lock / unlock right button"]]],
+  ["Dictation", [["key:176:tap_both", "Dictation (hold to talk)"], ["key:176:tap", "Dictation (press to start / stop)"]]],
+  ["Apps and windows", [["key:cmd+48:sticky", "Next app (⌘Tab)"], ["key:cmd+shift+48:sticky", "Previous app (⇧⌘Tab)"],
+    ["key:cmd+50:tap", "Next window of app (⌘`)"], ["key:ctrl+126:tap", "Mission Control"],
+    ["key:cmd+49:tap", "Spotlight"], ["key:cmd+13:tap", "Close window or tab (⌘W)"]]],
+  ["Keys", [["key:126:hold", "Arrow up"], ["key:125:hold", "Arrow down"], ["key:123:hold", "Arrow left"],
+    ["key:124:hold", "Arrow right"], ["key:36:hold", "Return"], ["key:53:hold", "Escape"], ["key:49:hold", "Space"],
+    ["key:48:hold", "Tab"], ["key:51:hold", "Delete"], ["key:116:hold", "Page up"], ["key:121:hold", "Page down"]]],
+  ["Editing", [["key:cmd+8:tap", "Copy"], ["key:cmd+9:tap", "Paste"], ["key:cmd+7:tap", "Cut"],
+    ["key:cmd+6:tap", "Undo"], ["key:cmd+0:tap", "Select all"]]],
+  ["Hold a modifier", [["key:shift:hold", "Shift"], ["key:cmd:hold", "Command"], ["key:opt:hold", "Option"], ["key:ctrl:hold", "Control"]]],
+];
+// KeyboardEvent.code -> macOS virtual key code, and a short name for display.
+const KEYS = {
+  KeyA: [0, "A"], KeyS: [1, "S"], KeyD: [2, "D"], KeyF: [3, "F"], KeyH: [4, "H"], KeyG: [5, "G"], KeyZ: [6, "Z"],
+  KeyX: [7, "X"], KeyC: [8, "C"], KeyV: [9, "V"], KeyB: [11, "B"], KeyQ: [12, "Q"], KeyW: [13, "W"], KeyE: [14, "E"],
+  KeyR: [15, "R"], KeyY: [16, "Y"], KeyT: [17, "T"], Digit1: [18, "1"], Digit2: [19, "2"], Digit3: [20, "3"],
+  Digit4: [21, "4"], Digit6: [22, "6"], Digit5: [23, "5"], Equal: [24, "="], Digit9: [25, "9"], Digit7: [26, "7"],
+  Minus: [27, "-"], Digit8: [28, "8"], Digit0: [29, "0"], BracketRight: [30, "]"], KeyO: [31, "O"], KeyU: [32, "U"],
+  BracketLeft: [33, "["], KeyI: [34, "I"], KeyP: [35, "P"], Enter: [36, "Return"], KeyL: [37, "L"], KeyJ: [38, "J"],
+  Quote: [39, "'"], KeyK: [40, "K"], Semicolon: [41, ";"], Backslash: [42, "\\"], Comma: [43, ","], Slash: [44, "/"],
+  KeyN: [45, "N"], KeyM: [46, "M"], Period: [47, "."], Tab: [48, "Tab"], Space: [49, "Space"], Backquote: [50, "`"],
+  Backspace: [51, "Delete"], Escape: [53, "Esc"], F5: [96, "F5"], F6: [97, "F6"], F7: [98, "F7"], F3: [99, "F3"],
+  F8: [100, "F8"], F9: [101, "F9"], F11: [103, "F11"], F13: [105, "F13"], F16: [106, "F16"], F14: [107, "F14"],
+  F10: [109, "F10"], F12: [111, "F12"], F15: [113, "F15"], Home: [115, "Home"], PageUp: [116, "Page Up"],
+  Delete: [117, "Fwd Delete"], F4: [118, "F4"], End: [119, "End"], F2: [120, "F2"], PageDown: [121, "Page Down"],
+  F1: [122, "F1"], ArrowLeft: [123, "←"], ArrowRight: [124, "→"], ArrowDown: [125, "↓"], ArrowUp: [126, "↑"],
+};
+const KEY_NAMES = Object.fromEntries(Object.values(KEYS).map(([code, name]) => [code, name]));
+KEY_NAMES[176] = "Dictation";
+const MOD_SYMBOLS = { ctrl: "⌃", opt: "⌥", shift: "⇧", cmd: "⌘", fn: "fn " };
+const MODE_NOTES = { hold: "", tap: "", tap_both: " (on press and release)", sticky: " (repeatable)" };
+
+// A readable name for a binding that is not one of the presets.
+function describe(binding) {
+  const [kind, combo, mode] = binding.split(":");
+  if (kind !== "key") return binding;
+  const parts = combo.split("+");
+  const mods = ["ctrl", "opt", "shift", "cmd", "fn"].filter(m => parts.includes(m)).map(m => MOD_SYMBOLS[m]).join("");
+  const code = parts.find(p => /^\d+$/.test(p));
+  return mods + (code === undefined ? "" : KEY_NAMES[code] || "key " + code) + (MODE_NOTES[mode] || "");
+}
+
+let recording = null; // button name while waiting for a shortcut
+let bindsShown = "";  // what the list was last drawn from, to avoid needless redraws
+
+function renderBinds() {
+  const names = [...BUTTON_NAMES];
+  if (cfg.swap_face_buttons) [names[0], names[1], names[2], names[3]] = ["A", "B", "X", "Y"];
+  const state = JSON.stringify([BUTTONS.map(b => cfg["button_" + b]), names, recording]);
+  if (state === bindsShown) return;
+  bindsShown = state;
+  const known = new Set(PRESETS.flatMap(([, items]) => items.map(([v]) => v)));
+  $("#binds").innerHTML = BUTTONS.map((b, i) => {
+    const value = cfg["button_" + b] || "none";
+    const custom = value !== "none" && !known.has(value);
+    return `<div class="bind${recording === b ? " rec" : ""}" id="bind${i}"><kbd>${names[i]}</kbd>
+      <select data-button="${b}">
+        ${recording === b ? `<option selected>Press a shortcut… (Esc cancels)</option>` : ""}
+        <option value="none"${value === "none" && recording !== b ? " selected" : ""}>Nothing</option>
+        ${custom ? `<option value="${value}"${recording !== b ? " selected" : ""}>${describe(value)}</option>` : ""}
+        ${PRESETS.map(([group, items]) => `<optgroup label="${group}">${items.map(([v, label]) =>
+          `<option value="${v}"${v === value && recording !== b ? " selected" : ""}>${label}</option>`).join("")}</optgroup>`).join("")}
+        <option value="record">Record shortcut…</option>
+      </select></div>`;
+  }).join("");
+}
+
+document.addEventListener("change", e => {
+  const button = e.target.dataset.button;
+  if (!button) return;
+  if (e.target.value === "record") { recording = button; e.target.blur(); renderBinds(); return; }
+  recording = null;
+  change("button_" + button, e.target.value);
+});
+
+// While recording, the next real key (with whatever modifiers are held) becomes the binding.
+document.addEventListener("keydown", e => {
+  if (!recording) return;
+  e.preventDefault();
+  if (["Meta", "Shift", "Alt", "Control"].includes(e.key)) return;
+  const button = recording;
+  recording = null;
+  const key = KEYS[e.code];
+  const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+  if (!key || e.code === "Escape" && plain) { renderBinds(); return; }
+  const mods = [e.metaKey && "cmd", e.shiftKey && "shift", e.altKey && "opt", e.ctrlKey && "ctrl"].filter(Boolean);
+  // Shortcuts fire once; plain keys behave like a held key.
+  const mode = e.metaKey || e.altKey || e.ctrlKey ? "tap" : "hold";
+  change("button_" + button, `key:${[...mods, key[0]].join("+")}:${mode}`);
+}, true);
+
+let cfg = {}, defaults = {}, pending = {}, timer = 0;
+
+function speedAt(side, mag) {
+  const dz = cfg[side + "_deadzone"];
+  if (mag <= dz) return 0;
+  return cfg[side + "_max_speed"] * Math.min(1, (mag - dz) / (1 - dz)) ** cfg[side + "_curve"];
+}
+
+function render() {
+  renderBinds();
+  for (const el of $$("[data-key]")) {
+    const v = cfg[el.dataset.key];
+    if (el.type === "checkbox") el.checked = !!v;
+    else {
+      el.value = v;
+      el.nextElementSibling.textContent = FORMAT[el.dataset.key](v);
+    }
+  }
+  $$("[data-stick]").forEach((card, i) => {
+    const side = card.dataset.stick, max = cfg[side + "_max_speed"], dz = cfg[side + "_deadzone"];
+    let d = "";
+    for (let x = 0; x <= 100; x++) d += `${x ? "L" : "M"}${x} ${(100 - 96 * speedAt(side, x / 100) / max).toFixed(2)}`;
+    $(".line", card).setAttribute("d", d);
+    $(".area", card).setAttribute("d", d + "L100 100L0 100Z");
+    $(".zone", card).setAttribute("width", dz * 100);
+    $("#dz" + i).setAttribute("r", Math.max(0, dz * 40));
+    const scrolls = side === "right" && cfg.right_stick_scrolls;
+    $(".mode", card).textContent = scrolls ? "· scroll" : "· pointer";
+    $(".what", card).textContent = scrolls ? "Scroll" : "Pointer";
+  });
+  // Face labels follow the swap setting so the picture matches the controller.
+  const names = cfg.swap_face_buttons ? ["A", "B", "X", "Y"] : ["B", "A", "Y", "X"];
+  names.forEach((n, i) => $("#l" + i).textContent = n);
+}
+
+async function send(body) {
+  const r = await fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) return;
+  $("#saved").classList.add("show");
+  setTimeout(() => $("#saved").classList.remove("show"), 1200);
+}
+
+function change(key, value) {
+  cfg[key] = value;
+  pending[key] = value;
+  render();
+  clearTimeout(timer);
+  timer = setTimeout(() => { const p = pending; pending = {}; send(p); }, 120);
+}
+
+document.addEventListener("input", e => {
+  const el = e.target, key = el.dataset.key;
+  if (key) change(key, el.type === "checkbox" ? el.checked : +el.value);
+});
+
+// Two clicks to reset: the popover's web view has no confirm dialogs.
+let armed = 0;
+$("#reset").onclick = e => {
+  const b = e.target;
+  if (!armed) {
+    b.textContent = "Click again to reset";
+    armed = setTimeout(() => { armed = 0; b.textContent = "Reset to defaults"; }, 3000);
+    return;
+  }
+  clearTimeout(armed); armed = 0;
+  b.textContent = "Reset to defaults";
+  cfg = { ...defaults };
+  render();
+  send(cfg);
+};
+$("#quit").onclick = () => fetch("/api/quit", { method: "POST" });
+
+async function loadConfig() {
+  const r = await (await fetch("/api/config")).json();
+  cfg = r.config; defaults = r.defaults;
+  $("#path").textContent = r.path;
+  render();
+}
+
+let offline = false;
+async function poll() {
+  if (document.hidden) return;
+  let l;
+  try { l = await (await fetch("/api/live")).json(); }
+  catch { offline = true; $("#offline").classList.add("show"); $("#status").classList.remove("on"); $("#statusText").textContent = "Not running"; return; }
+  if (offline) { offline = false; $("#offline").classList.remove("show"); loadConfig(); }
+  $("#status").classList.toggle("on", l.connected);
+  $("#statusText").textContent = l.connected ? l.name : "No controller found";
+  $("#trust").classList.toggle("show", !l.trusted);
+  for (let i = 0; i < 8; i++) $("#b" + i).classList.toggle("lit", !!(l.buttons >> i & 1));
+  for (let i = 0; i < BUTTONS.length; i++) $("#bind" + i)?.classList.toggle("lit", !!(l.buttons >> i & 1));
+  $$("[data-stick]").forEach((card, i) => {
+    const x = l.axes[i * 2], y = -l.axes[i * 2 + 1], mag = Math.min(1, Math.hypot(x, y));
+    const nub = $("#nub" + i), side = card.dataset.stick;
+    nub.setAttribute("cx", x * 31); nub.setAttribute("cy", y * 31);
+    const speed = cfg[side + "_deadzone"] !== undefined ? speedAt(side, mag) : 0;
+    nub.classList.toggle("lit", speed > 0);
+    $(".now", card).textContent = speed > 0 ? `· ${Math.round(speed)} px/s` : "";
+  });
+  for (let i = 0; i < 2; i++) {
+    const chip = $("#held" + i);
+    chip.classList.toggle("lit", l.held[i]);
+    $("span", chip).textContent = l.latch[i] ? "locked" : l.held[i] ? "down" : "up";
+  }
+}
+
+loadConfig().catch(() => {});
+setInterval(poll, 66);
+</script>
+</body>
+</html>
