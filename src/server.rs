@@ -88,10 +88,11 @@ fn handle(shared: &Shared, mut s: TcpStream) -> std::io::Result<()> {
         ("GET", "/api/live") => {
             let l = shared.live.lock().unwrap().clone();
             let json = format!(
-                "{{\"name\":\"{}\",\"connected\":{},\"trusted\":{},\"axes\":[{},{},{},{}],\"buttons\":{},\"held\":[{},{}],\"latch\":[{},{}]}}",
+                "{{\"name\":\"{}\",\"connected\":{},\"trusted\":{},\"paused\":{},\"axes\":[{},{},{},{}],\"buttons\":{},\"held\":[{},{}],\"latch\":[{},{}]}}",
                 escape(&l.name),
                 l.connected,
                 l.trusted,
+                l.paused,
                 l.axes[0],
                 l.axes[1],
                 l.axes[2],
@@ -114,6 +115,10 @@ fn handle(shared: &Shared, mut s: TcpStream) -> std::io::Result<()> {
                 Ok(()) => respond(s, "200 OK", JSON, &config::to_json(&c)),
                 Err(e) => respond(s, "500 Internal Server Error", "text/plain", &e.to_string()),
             }
+        }
+        ("POST", "/api/resume") => {
+            crate::PAUSED.store(false, std::sync::atomic::Ordering::SeqCst);
+            respond(s, "200 OK", JSON, "{}")
         }
         ("POST", "/api/quit") => {
             crate::QUIT.store(true, std::sync::atomic::Ordering::SeqCst);

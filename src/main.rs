@@ -1,14 +1,16 @@
 //! GameMouse: use a game controller as a mouse and arrow keys on macOS.
 //!
-//! The main thread runs the menu bar icon. An engine thread reads the
-//! controller and posts mouse/keyboard events, and a third serves the config
-//! UI on localhost. When the controller is idle the engine blocks, so the app
-//! uses no CPU.
+//! One executable, two roles. Started normally it is the settings app: a
+//! window showing the config UI. Started with `--agent` (by launchd) it is the
+//! background task: it reads the controller, posts mouse/keyboard events and
+//! serves the config API on localhost. When the controller is idle the task
+//! blocks, so it uses no CPU.
 
 mod config;
-mod menubar;
+mod launchd;
 mod output;
 mod server;
+mod window;
 
 use config::*;
 use gilrs::{Axis, Button, EventType, GilrsBuilder};
@@ -25,6 +27,7 @@ pub struct Live {
     pub name: String,
     pub connected: bool,
     pub trusted: bool,
+    pub paused: bool,
     /// Left X, left Y, right X, right Y; up and right are positive.
     pub axes: [f32; 4],
     /// Buttons currently down, as bits in `config::BUTTONS` order.
@@ -39,6 +42,11 @@ pub struct Shared {
 }
 
 pub static QUIT: AtomicBool = AtomicBool::new(false);
+/// Paused from the controller (hold Select + Start). Not saved: a restart resumes.
+pub static PAUSED: AtomicBool = AtomicBool::new(false);
+/// How long Select + Start must be held to pause or resume.
+const PAUSE_HOLD: Duration = Duration::from_secs(1);
+const PAUSE_COMBO: u32 = 1 << 12 | 1 << 13;
 
 extern "C" fn on_signal(_: libc::c_int) {
     QUIT.store(true, Ordering::SeqCst);
@@ -340,25 +348,20 @@ fn restart_if_newly_trusted() {
 }
 
 fn main() {
-    if std::env::args().any(|a| a == "--check-trust") {
+    let has = |flag: &str| std::env::args().any(|a| a == flag);
+    if has("--check-trust") {
         std::process::exit(!output::accessibility_trusted(false) as i32);
     }
-    let url = format!("http://127.0.0.1:{PORT}/");
-    let open = std::env::args().any(|a| a == "--open");
-    let open_page = || {
-        let _ = std::process::Command::new("open").arg(&url).spawn();
-    };
+    if has("--agent") { agent() } else { window::run() }
+}
 
-    let listener = match std::net::TcpListener::bind(("127.0.0.1", PORT)) {
-        Ok(l) => l,
-        Err(_) => {
-            // Most likely GameMouse is already running: just show its page.
-            eprintln!("Port {PORT} is in use; GameMouse is probably already running at {url}");
-            if open {
-                open_page();
-            }
-            std::process::exit(1);
-        }
+/// The background task: serves the config API and runs the controller engine.
+fn agent() -> ! {
+    // Already running (the port is ours): nothing to do. Exit cleanly so
+    // launchd does not treat it as a crash and retry.
+    let Ok(listener) = std::net::TcpListener::bind(("127.0.0.1", PORT)) else {
+        eprintln!("Port {PORT} is in use; GameMouse is probably already running.");
+        std::process::exit(0);
     };
 
     let shared = Arc::new(Shared { cfg: Mutex::new(config::load()), live: Mutex::new(Live::default()) });
@@ -373,23 +376,17 @@ fn main() {
     }
 
     let trusted = output::accessibility_trusted(true);
-    println!("GameMouse is running. Settings: {url}");
+    println!("GameMouse background task is running.");
     if !trusted {
         println!(
             "Waiting for Accessibility permission (System Settings > Privacy & Security > Accessibility)."
         );
     }
-    if open {
-        open_page();
-    }
-
-    // AppKit owns the main thread; the controller engine runs beside it.
-    std::thread::spawn(move || engine(shared, trusted));
-    menubar::run();
+    engine(shared, trusted)
 }
 
 /// Reads the controller and drives the pointer until asked to quit.
-fn engine(shared: Arc<Shared>, mut trusted: bool) {
+fn engine(shared: Arc<Shared>, mut trusted: bool) -> ! {
     // Raw events: we do our own deadzone and d-pad hat conversion.
     let mut gilrs = match GilrsBuilder::new().with_default_filters(false).build() {
         Ok(g) => g,
@@ -407,10 +404,21 @@ fn engine(shared: Arc<Shared>, mut trusted: bool) {
     let mut active = false;
     let mut was_enabled = true;
     let mut refresh_pads = true;
+    let mut combo_since: Option<Instant> = None;
+    let mut combo_fired = false;
 
     while !QUIT.load(Ordering::SeqCst) {
         let cfg = *shared.cfg.lock().unwrap();
-        let enabled = cfg[ENABLED] != 0.0 && trusted;
+        // Holding Select + Start pauses or resumes, as a way to stop without the app.
+        if live.buttons & PAUSE_COMBO != PAUSE_COMBO {
+            combo_since = None;
+        } else if combo_since.get_or_insert(Instant::now()).elapsed() >= PAUSE_HOLD && !combo_fired {
+            combo_fired = true;
+            PAUSED.fetch_xor(true, Ordering::SeqCst);
+        }
+        combo_fired &= combo_since.is_some();
+        let paused = PAUSED.load(Ordering::SeqCst);
+        let enabled = cfg[ENABLED] != 0.0 && trusted && !paused;
         if was_enabled && !enabled {
             eng.release_all(&mut out);
         }
@@ -488,6 +496,7 @@ fn engine(shared: Arc<Shared>, mut trusted: bool) {
             trusted = t;
         }
         live.trusted = trusted;
+        live.paused = paused;
         live.held = [out.down[0], out.down[1]];
         live.latch = [eng.latch[0], eng.latch[1]];
         *shared.live.lock().unwrap() = live.clone();

@@ -1,6 +1,10 @@
 #!/bin/sh
-# Builds GameMouse.app in the project folder. A real app bundle has its own
-# identity, so macOS asks for Accessibility permission under the name GameMouse.
+# Builds GameMouse.app, signs it and installs it in /Applications.
+# Pass --no-install to only build it in the project folder.
+#
+# The app is both the settings window and, started with --agent by launchd,
+# the background task. A real app bundle has its own identity, so macOS asks
+# for Accessibility permission under the name GameMouse.
 set -e
 cd "$(dirname "$0")/.."
 cargo build --release
@@ -20,8 +24,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>11.0</string>
-    <!-- Background app: no Dock icon. -->
-    <key>LSUIElement</key><true/>
+    <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
 PLIST
@@ -31,3 +34,15 @@ IDENTITY="GameMouse Local Signing"
 security find-identity -p codesigning | grep -q "$IDENTITY" || IDENTITY=-
 codesign --force --sign "$IDENTITY" --identifier local.gamemouse "$APP"
 echo "Built $APP"
+
+[ "$1" = "--no-install" ] && exit 0
+
+# Install, then restart the background task if it is running so it picks up
+# the new build. ditto overwrites the installed copy in place.
+ditto "$APP" "/Applications/$APP"
+echo "Installed /Applications/$APP"
+JOB="gui/$(id -u)/local.gamemouse.agent"
+if launchctl print "$JOB" >/dev/null 2>&1; then
+    launchctl kickstart -k "$JOB"
+    echo "Restarted the background task"
+fi

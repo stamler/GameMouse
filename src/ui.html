@@ -49,6 +49,7 @@
   }
   .banner.show { display: block; }
   .banner b { font-weight: 600; }
+  .banner button { padding: 2px 10px; margin-left: 4px; color: inherit; border-color: currentColor; }
 
   /* Switch */
   .switch { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; user-select: none; }
@@ -132,7 +133,7 @@
     <h1>GameMouse</h1>
     <span class="pill" id="status"><span class="dot"></span><span id="statusText">Connecting…</span></span>
     <span class="spacer"></span>
-    <label class="switch"><input type="checkbox" data-key="enabled"><i></i><span>Enabled</span></label>
+    <label class="switch native"><input type="checkbox" id="run"><i></i><span id="runText">On</span></label>
   </header>
 
   <div class="banner" id="trust">
@@ -140,7 +141,9 @@
     Open System Settings → Privacy &amp; Security → Accessibility and switch on GameMouse
     (or the terminal you started it from). It starts working a few seconds after you do. If GameMouse is already on in that list, switch it off and on again.
   </div>
-  <div class="banner" id="offline"><b>GameMouse isn't running.</b> Start it again and this page will reconnect.</div>
+  <div class="banner" id="offline"><b>GameMouse is off.</b> <span class="native">Switch it on at the top right to use the controller.</span></div>
+  <div class="banner" id="paused"><b>Paused from the controller.</b> Hold Select and Start for a second to resume, or
+    <button id="resume">Resume now</button></div>
 
   <section class="card live">
     <svg width="470" height="130" viewBox="0 0 470 130" role="img" aria-label="Live controller state">
@@ -210,7 +213,7 @@
 
   <footer>
     <button id="reset">Reset to defaults</button>
-    <button id="quit">Quit GameMouse</button>
+    <label class="check native" style="margin:0"><input type="checkbox" id="login"> Start at login</label>
     <span id="saved">Saved</span>
     <span class="spacer"></span>
     <code id="path"></code>
@@ -422,7 +425,20 @@ $("#reset").onclick = e => {
   render();
   send(cfg);
 };
-$("#quit").onclick = () => fetch("/api/quit", { method: "POST" });
+// --- Controls that only exist inside the settings app ---------------------
+// The app replaces this object when it loads the page; a browser sees it as is.
+const GM = {"native":false,"login":false};
+const native = cmd => window.webkit.messageHandlers.gamemouse.postMessage(cmd);
+if (!GM.native) for (const el of $$(".native")) el.style.display = "none";
+$("#login").checked = GM.login;
+$("#login").onchange = e => native(e.target.checked ? "login:on" : "login:off");
+let switching = 0; // ignore the live state briefly while the task starts or stops
+$("#run").onchange = e => {
+  switching = Date.now() + 2500;
+  $("#runText").textContent = e.target.checked ? "On" : "Off";
+  native(e.target.checked ? "start" : "stop");
+};
+$("#resume").onclick = () => fetch("/api/resume", { method: "POST" });
 
 async function loadConfig() {
   const r = await (await fetch("/api/config")).json();
@@ -431,12 +447,23 @@ async function loadConfig() {
   render();
 }
 
-let offline = false;
+let offline = true;
 async function poll() {
   if (document.hidden) return;
   let l;
   try { l = await (await fetch("/api/live")).json(); }
-  catch { offline = true; $("#offline").classList.add("show"); $("#status").classList.remove("on"); $("#statusText").textContent = "Not running"; return; }
+  catch {
+    offline = true;
+    if (Date.now() > switching) {
+      $("#run").checked = false; $("#runText").textContent = "Off";
+      $("#offline").classList.add("show");
+    }
+    $("#status").classList.remove("on"); $("#statusText").textContent = "Off";
+    for (const id of ["trust", "paused"]) $("#" + id).classList.remove("show");
+    return;
+  }
+  if (Date.now() > switching) { $("#run").checked = true; $("#runText").textContent = "On"; }
+  $("#paused").classList.toggle("show", l.paused);
   if (offline) { offline = false; $("#offline").classList.remove("show"); loadConfig(); }
   $("#status").classList.toggle("on", l.connected);
   $("#statusText").textContent = l.connected ? l.name : "No controller found";
@@ -458,7 +485,6 @@ async function poll() {
   }
 }
 
-loadConfig().catch(() => {});
 setInterval(poll, 66);
 </script>
 </body>
