@@ -84,8 +84,49 @@ pub const MODS: [(&str, u8); 5] = [("cmd", 1), ("shift", 2), ("opt", 4), ("ctrl"
 pub const SHIFT: u8 = 2;
 const MOUSE: [&str; 3] = ["left", "right", "middle"];
 
+/// A short name (an app or a Shortcut) stored inline, so bindings stay `Copy`.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Name {
+    len: u8,
+    bytes: [u8; 63],
+}
+
+impl Name {
+    fn new(s: &str) -> Option<Name> {
+        let mut bytes = [0; 63];
+        bytes.get_mut(..s.len())?.copy_from_slice(s.as_bytes());
+        (!s.is_empty()).then_some(Name { len: s.len() as u8, bytes })
+    }
+
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..self.len as usize]).unwrap_or("")
+    }
+}
+
+/// Names are stored percent-encoded so they can never contain the commas,
+/// quotes or colons that the flat TOML and JSON formats rely on.
+fn encode(s: &str) -> String {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"-_.".contains(&b);
+    s.bytes().map(|b| if plain(b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+fn decode(s: &str) -> Option<String> {
+    let mut out = Vec::new();
+    let mut bytes = s.bytes();
+    while let Some(b) = bytes.next() {
+        if b == b'%' {
+            let hex = [bytes.next()?, bytes.next()?];
+            out.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+        } else {
+            out.push(b);
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 /// What a controller button does. Stored as text such as `mouse:left`,
-/// `lock:right` or `key:cmd+shift+48:sticky` (48 is a macOS virtual key code).
+/// `lock:right`, `key:cmd+shift+48:sticky` (48 is a macOS virtual key code),
+/// `app:Safari` or `shortcut:Morning%20Routine`.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Binding {
     None,
@@ -94,6 +135,10 @@ pub enum Binding {
     /// Each press locks or unlocks a mouse button.
     Lock(usize),
     Key { code: u16, mods: u8, mode: Mode },
+    /// Opens (or switches to) an app by name.
+    App(Name),
+    /// Runs a shortcut from the Shortcuts app by name.
+    Shortcut(Name),
 }
 
 impl Binding {
@@ -118,6 +163,8 @@ impl Binding {
                 };
                 (code != NO_KEY || mods != 0).then_some(Binding::Key { code, mods, mode })
             }
+            "app" => decode(parts.next()?).and_then(|n| Name::new(&n)).map(Binding::App),
+            "shortcut" => decode(parts.next()?).and_then(|n| Name::new(&n)).map(Binding::Shortcut),
             _ => None,
         }
     }
@@ -136,6 +183,8 @@ impl Binding {
                 let mode = MODES.iter().find(|(_, m)| *m == mode).unwrap().0;
                 format!("key:{}:{}", combo.join("+"), mode)
             }
+            Binding::App(name) => format!("app:{}", encode(name.as_str())),
+            Binding::Shortcut(name) => format!("shortcut:{}", encode(name.as_str())),
         }
     }
 }
@@ -164,6 +213,10 @@ const DEFAULT_BINDS: [&str; 17] = [
 pub struct Config {
     pub values: [f64; FIELDS.len()],
     pub binds: [Binding; BUTTONS.len()],
+    /// The button that, while held, switches the others to `layer_binds`.
+    pub layer: Option<usize>,
+    /// Second assignments; `None` means the button keeps its normal one.
+    pub layer_binds: [Binding; BUTTONS.len()],
 }
 
 impl std::ops::Index<usize> for Config {
@@ -178,7 +231,12 @@ pub fn defaults() -> Config {
     for (v, f) in values.iter_mut().zip(&FIELDS) {
         *v = f.def;
     }
-    Config { values, binds: DEFAULT_BINDS.map(|b| Binding::parse(b).unwrap()) }
+    Config {
+        values,
+        binds: DEFAULT_BINDS.map(|b| Binding::parse(b).unwrap()),
+        layer: BUTTONS.iter().position(|b| *b == "select"),
+        layer_binds: [Binding::None; BUTTONS.len()],
+    }
 }
 
 pub fn path() -> PathBuf {
@@ -188,6 +246,20 @@ pub fn path() -> PathBuf {
 
 /// Sets one value by key, clamped to its range. Unknown keys and bad values are ignored.
 fn set(c: &mut Config, key: &str, value: &str) {
+    let value = value.trim_matches('"');
+    let slot = |name: &str| BUTTONS.iter().position(|b| *b == name);
+    if key == "layer_button" {
+        if value == "none" || slot(value).is_some() {
+            c.layer = slot(value);
+        }
+        return;
+    }
+    if let Some(button) = key.strip_prefix("layer_") {
+        if let (Some(i), Some(b)) = (slot(button), Binding::parse(value)) {
+            c.layer_binds[i] = b;
+        }
+        return;
+    }
     if let Some(button) = key.strip_prefix("button_") {
         let slot = BUTTONS.iter().position(|b| *b == button);
         if let (Some(i), Some(b)) = (slot, Binding::parse(value.trim_matches('"'))) {
@@ -246,8 +318,14 @@ pub fn save(c: &Config) -> std::io::Result<()> {
     }
     out += "\n# Buttons: none, mouse:left|right|middle, lock:left|right|middle,\n";
     out += "# or key:<modifiers+>keycode:<hold|tap|tap_both|sticky>, e.g. key:cmd+shift+48:sticky\n";
+    out += "# or app:<name> / shortcut:<name>, with the name percent-encoded.\n";
     for (name, b) in BUTTONS.iter().zip(&c.binds) {
         out += &format!("button_{name} = \"{}\"\n", b.text());
+    }
+    out += "\n# While the layer button is held, a button with a layer_ assignment does that instead.\n";
+    out += &format!("layer_button = \"{}\"\n", c.layer.map_or("none", |i| BUTTONS[i]));
+    for (name, b) in BUTTONS.iter().zip(&c.layer_binds) {
+        out += &format!("layer_{name} = \"{}\"\n", b.text());
     }
     std::fs::write(p, out)
 }
@@ -257,6 +335,10 @@ pub fn to_json(c: &Config) -> String {
         FIELDS.iter().enumerate().map(|(i, f)| format!("\"{}\":{}", f.key, fmt(i, c[i]))).collect();
     for (name, b) in BUTTONS.iter().zip(&c.binds) {
         items.push(format!("\"button_{name}\":\"{}\"", b.text()));
+    }
+    items.push(format!("\"layer_button\":\"{}\"", c.layer.map_or("none", |i| BUTTONS[i])));
+    for (name, b) in BUTTONS.iter().zip(&c.layer_binds) {
+        items.push(format!("\"layer_{name}\":\"{}\"", b.text()));
     }
     format!("{{{}}}", items.join(","))
 }

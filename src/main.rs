@@ -76,6 +76,12 @@ struct Engine {
     /// key code, modifiers. Pressing the button again in time cancels it, so
     /// the same dictation session carries on.
     closing: [Option<(Instant, u16, u8)>; BUTTONS.len()],
+    /// Pressed buttons that are doing their layer assignment, as bits.
+    layered: u32,
+    /// While a layered button is down, the layer button's own held modifiers
+    /// (say Shift) are lifted so they don't leak into the layered action:
+    /// the layer button's index and the modifiers to put back.
+    suspended: Option<(usize, u8)>,
     /// Velocity contributed by each stick, px/s.
     vel: [(f64, f64); 2],
 }
@@ -91,6 +97,8 @@ impl Engine {
             sticky: 0,
             sticky_until: Instant::now(),
             closing: [None; BUTTONS.len()],
+            layered: 0,
+            suspended: None,
             vel: [(0.0, 0.0); 2],
         }
     }
@@ -149,6 +157,8 @@ impl Engine {
         self.pressed = 0;
         self.sticky = 0;
         self.latch = [false; 3];
+        self.layered = 0;
+        self.suspended = None;
         self.vel = [(0.0, 0.0); 2];
         self.sync_mouse(out);
     }
@@ -166,7 +176,18 @@ impl Engine {
         let i = bit as usize;
         let now = Instant::now();
         if pressed {
-            let binding = cfg.binds[i];
+            let held_layer = cfg.layer.filter(|&l| l != i && self.pressed >> l & 1 != 0);
+            let binding = match held_layer {
+                Some(l) if cfg.layer_binds[i] != Binding::None => {
+                    self.layered |= 1 << bit;
+                    if let (None, Binding::Key { mods, mode: Mode::Hold, .. }) = (self.suspended, self.active[l]) {
+                        self.mods_up(mods, out);
+                        self.suspended = Some((l, mods));
+                    }
+                    cfg.layer_binds[i]
+                }
+                _ => cfg.binds[i],
+            };
             self.active[i] = binding;
             self.pressed |= 1 << bit;
             match binding {
@@ -198,6 +219,8 @@ impl Engine {
                         self.tap(code, mods & SHIFT, out);
                     }
                 },
+                Binding::App(name) => launch("/usr/bin/open", &["-a", name.as_str()]),
+                Binding::Shortcut(name) => launch("/usr/bin/shortcuts", &["run", name.as_str()]),
                 Binding::Mouse(_) | Binding::None => {}
             }
         } else {
@@ -210,7 +233,13 @@ impl Engine {
                     if self.repeat[i].take().is_some() {
                         out.key(code, false, false, self.held_mods());
                     }
-                    self.mods_up(mods, out);
+                    // If these modifiers are lifted for a layered action they are
+                    // already up; just forget them.
+                    if self.suspended.is_some_and(|(l, _)| l == i) {
+                        self.suspended = None;
+                    } else {
+                        self.mods_up(mods, out);
+                    }
                 }
                 Binding::Key { code, mods, mode: Mode::TapBoth } => {
                     // Keep listening a little longer so the last words aren't cut off.
@@ -218,6 +247,15 @@ impl Engine {
                     self.closing[i] = Some((now + tail, code, mods));
                 }
                 _ => {}
+            }
+            // Last layered button released: give the layer button its modifiers back.
+            self.layered &= !(1 << bit);
+            if self.layered == 0 {
+                if let Some((l, mods)) = self.suspended.take() {
+                    if self.pressed >> l & 1 != 0 {
+                        self.mods_down(mods, out);
+                    }
+                }
             }
         }
         self.sync_mouse(out);
@@ -295,6 +333,13 @@ impl Engine {
             }
         }
         active
+    }
+}
+
+/// Starts a program without waiting for it; a helper thread collects its exit.
+fn launch(program: &str, args: &[&str]) {
+    if let Ok(mut child) = std::process::Command::new(program).args(args).spawn() {
+        std::thread::spawn(move || drop(child.wait()));
     }
 }
 

@@ -116,6 +116,13 @@ fn handle(shared: &Shared, mut s: TcpStream) -> std::io::Result<()> {
                 Err(e) => respond(s, "500 Internal Server Error", "text/plain", &e.to_string()),
             }
         }
+        // Names for the "Open app" and "Run Shortcut" pickers.
+        ("GET", "/api/apps") => respond(s, "200 OK", JSON, &json_list(app_names())),
+        ("GET", "/api/shortcuts") => {
+            let out = std::process::Command::new("/usr/bin/shortcuts").arg("list").output();
+            let text = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+            respond(s, "200 OK", JSON, &json_list(text.lines().map(str::to_string).collect()))
+        }
         ("POST", "/api/resume") => {
             crate::PAUSED.store(false, std::sync::atomic::Ordering::SeqCst);
             respond(s, "200 OK", JSON, "{}")
@@ -126,6 +133,35 @@ fn handle(shared: &Shared, mut s: TcpStream) -> std::io::Result<()> {
         }
         _ => respond(s, "404 Not Found", "text/plain", "not found"),
     }
+}
+
+/// Names of the apps in the usual application folders.
+fn app_names() -> Vec<String> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let dirs = [
+        "/Applications".to_string(),
+        "/Applications/Utilities".to_string(),
+        "/System/Applications".to_string(),
+        "/System/Applications/Utilities".to_string(),
+        format!("{home}/Applications"),
+    ];
+    let mut names = Vec::new();
+    for dir in dirs {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            if let Some(name) = entry.file_name().to_string_lossy().strip_suffix(".app") {
+                names.push(name.to_string());
+            }
+        }
+    }
+    names
+}
+
+fn json_list(mut names: Vec<String>) -> String {
+    names.retain(|n| !n.trim().is_empty());
+    names.sort_by_key(|n| n.to_lowercase());
+    names.dedup();
+    let items: Vec<String> = names.iter().map(|n| format!("\"{}\"", escape(n))).collect();
+    format!("[{}]", items.join(","))
 }
 
 fn escape(s: &str) -> String {

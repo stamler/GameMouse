@@ -189,7 +189,14 @@ impl Output {
         ];
         let Some(src) = self.src.clone() else { return };
         let Ok(ev) = CGEvent::new_keyboard_event(src, code, down) else { return };
+        // Ordinary keys start without fn: the system can be left believing fn
+        // is held (seen after dictation), and Cmd+fn+Tab is not the app
+        // switcher. Function, navigation and media keys (96 and up, which
+        // includes the dictation key) need the fn flag they are created with.
         let mut flags = ev.get_flags();
+        if code < 96 {
+            flags.remove(CGEventFlags::CGEventFlagSecondaryFn);
+        }
         for (m, flag) in FLAGS.iter().enumerate() {
             if mods & 1 << m != 0 {
                 flags |= *flag;

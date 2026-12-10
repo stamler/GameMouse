@@ -98,7 +98,13 @@
   .mode { color: var(--muted); font-weight: 400; }
   .hint { color: var(--muted); font-size: 12px; margin: 2px 0 0; }
   table { border-collapse: collapse; width: 100%; }
-  .bind { display: grid; grid-template-columns: 74px 1fr; align-items: center; gap: 10px; padding: 4px 0; border-top: 1px solid var(--line); }
+  .bind { display: grid; grid-template-columns: 92px 1fr 1fr; align-items: center; gap: 10px; padding: 4px 0; border-top: 1px solid var(--line); }
+  .muted { color: var(--muted); font-size: 12.5px; }
+  .wide { grid-column: 1 / -1; }
+  input.pick {
+    font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--accent);
+    border-radius: 8px; padding: 4px 8px; width: 100%; min-width: 0;
+  }
   .bind:first-child { border-top: 0; }
   .bind kbd { justify-self: start; transition: background .1s, color .1s; }
   .bind.lit kbd { background: var(--lit); color: var(--accent-ink); }
@@ -106,7 +112,7 @@
     font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line);
     border-radius: 8px; padding: 4px 8px; width: 100%; min-width: 0;
   }
-  .bind.rec select { border-color: var(--accent); }
+  select.rec { border-color: var(--accent); }
   td { padding: 5px 0; border-top: 1px solid var(--line); }
   tr:first-child td { border-top: 0; }
   td:first-child { color: var(--muted); width: 45%; }
@@ -184,8 +190,8 @@
   </div>
 
   <div class="grid">
-    <section class="card">
-      <h2>Arrow keys (d-pad)</h2>
+    <section class="card wide">
+      <h2>Held keys</h2>
       <div class="row"><label>Repeat delay</label>
         <input type="range" data-key="key_repeat_delay_ms" min="100" max="1000" step="10"><output></output></div>
       <div class="row"><label>Repeat every</label>
@@ -201,10 +207,14 @@
         Xbox-style labels (A at the bottom, B on the right)</label>
       <p class="hint">Only changes the letters shown here, to match what is printed on your controller.</p>
     </section>
-    <section class="card">
+    <section class="card wide" style="order:-1">
       <h2>Buttons</h2>
       <div id="binds"></div>
+      <datalist id="names"></datalist>
       <p class="hint" style="margin-top:10px">Press a button on the controller to see which row it is.
+        L3 and R3 are the two sticks pressed in until they click.
+        If the layer button has a job of its own, such as Shift, it keeps doing it, except while a
+        button with a second action is held.
         A locked mouse button stays held so you can drag with the stick; clicking it normally unlocks it.
         Dictation uses the microphone key; if it doesn't start, set a shortcut under System Settings → Keyboard → Dictation
         and assign that here with "Record shortcut…".</p>
@@ -260,7 +270,7 @@ for (const card of $$("[data-stick]")) {
 const BUTTONS = ["south", "east", "west", "north", "dpad_up", "dpad_down", "dpad_left", "dpad_right",
   "l1", "r1", "l2", "r2", "select", "start", "home", "l3", "r3"];
 const BUTTON_NAMES = ["B", "A", "Y", "X", "D-pad ↑", "D-pad ↓", "D-pad ←", "D-pad →",
-  "L", "R", "L2", "R2", "Select", "Start", "Home", "L3", "R3"];
+  "L", "R", "L2", "R2", "Select", "Start", "Home", "L3 (stick)", "R3 (stick)"];
 const PRESETS = [
   ["Mouse", [["mouse:left", "Left click"], ["mouse:right", "Right click"], ["mouse:middle", "Middle click"],
     ["lock:left", "Lock / unlock left button"], ["lock:right", "Lock / unlock right button"]]],
@@ -299,6 +309,8 @@ const MODE_NOTES = { hold: "", tap: "", tap_both: " (on press and release)", sti
 // A readable name for a binding that is not one of the presets.
 function describe(binding) {
   const [kind, combo, mode] = binding.split(":");
+  if (kind === "app") return "Open " + decodeURIComponent(combo);
+  if (kind === "shortcut") return "Run “" + decodeURIComponent(combo) + "”";
   if (kind !== "key") return binding;
   const parts = combo.split("+");
   const mods = ["ctrl", "opt", "shift", "cmd", "fn"].filter(m => parts.includes(m)).map(m => MOD_SYMBOLS[m]).join("");
@@ -306,45 +318,103 @@ function describe(binding) {
   return mods + (code === undefined ? "" : KEY_NAMES[code] || "key " + code) + (MODE_NOTES[mode] || "");
 }
 
-let recording = null; // button name while waiting for a shortcut
+const KNOWN = new Set(["app:Siri", "key:176:hold", "key:cmd+49:hold", ...PRESETS.flatMap(([, items]) => items.map(([v]) => v))]);
+const esc = s => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// At most one assignment is being edited at a time. Both hold the settings
+// key being edited, e.g. "button_l1" (normal) or "layer_l1" (with the layer button).
+let recording = null; // waiting for a keyboard shortcut
+let picking = null;   // { key, kind }: waiting for an app or Shortcut name
 let bindsShown = "";  // what the list was last drawn from, to avoid needless redraws
+
+// The dropdown (or name field) for one assignment.
+function control(key, layer) {
+  const value = cfg[key] || "none";
+  if (picking && picking.key === key) {
+    const what = picking.kind === "app" ? "App name" : "Shortcut name";
+    return `<input class="pick" data-pick="${key}" list="names" placeholder="${what}, then Return">`;
+  }
+  const rec = recording === key;
+  const sel = v => v === value && !rec ? " selected" : "";
+  const custom = value !== "none" && !KNOWN.has(value);
+  return `<select data-bind="${key}"${rec ? ' class="rec"' : ""}>
+    ${rec ? `<option selected>Press a shortcut… (Esc cancels)</option>` : ""}
+    <option value="none"${sel("none")}>${layer ? "Same as normal" : "Nothing"}</option>
+    ${custom ? `<option value="${esc(value)}"${sel(value)}>${esc(describe(value))}</option>` : ""}
+    ${PRESETS.map(([group, items]) => `<optgroup label="${group}">${items.map(([v, label]) =>
+      `<option value="${v}"${sel(v)}>${label}</option>`).join("")}</optgroup>`).join("")}
+    <optgroup label="Launch">
+      <option value="key:176:hold"${sel("key:176:hold")}>Siri, hold to talk (microphone key)</option>
+      <option value="key:cmd+49:hold"${sel("key:cmd+49:hold")}>Siri, hold to talk (⌘Space)</option>
+      <option value="app:Siri"${sel("app:Siri")}>Siri, typed</option>
+      <option value="pick:app">Open app…</option>
+      <option value="pick:shortcut">Run Shortcut…</option>
+    </optgroup>
+    <option value="record">Record shortcut…</option>
+  </select>`;
+}
 
 function renderBinds() {
   const names = [...BUTTON_NAMES];
   if (cfg.swap_face_buttons) [names[0], names[1], names[2], names[3]] = ["A", "B", "X", "Y"];
-  const state = JSON.stringify([BUTTONS.map(b => cfg["button_" + b]), names, recording]);
+  const layer = cfg.layer_button || "none";
+  const state = JSON.stringify([BUTTONS.map(b => [cfg["button_" + b], cfg["layer_" + b]]), names, layer, recording, picking]);
   if (state === bindsShown) return;
   bindsShown = state;
-  const known = new Set(PRESETS.flatMap(([, items]) => items.map(([v]) => v)));
-  $("#binds").innerHTML = BUTTONS.map((b, i) => {
-    const value = cfg["button_" + b] || "none";
-    const custom = value !== "none" && !known.has(value);
-    return `<div class="bind${recording === b ? " rec" : ""}" id="bind${i}"><kbd>${names[i]}</kbd>
-      <select data-button="${b}">
-        ${recording === b ? `<option selected>Press a shortcut… (Esc cancels)</option>` : ""}
-        <option value="none"${value === "none" && recording !== b ? " selected" : ""}>Nothing</option>
-        ${custom ? `<option value="${value}"${recording !== b ? " selected" : ""}>${describe(value)}</option>` : ""}
-        ${PRESETS.map(([group, items]) => `<optgroup label="${group}">${items.map(([v, label]) =>
-          `<option value="${v}"${v === value && recording !== b ? " selected" : ""}>${label}</option>`).join("")}</optgroup>`).join("")}
-        <option value="record">Record shortcut…</option>
-      </select></div>`;
-  }).join("");
+  const layerName = layer === "none" ? "" : names[BUTTONS.indexOf(layer)];
+  $("#binds").innerHTML = `
+    <div class="bind"><span class="muted">Layer button</span>
+      <select data-layer>
+        <option value="none">None</option>
+        ${BUTTONS.map((b, i) => `<option value="${b}"${b === layer ? " selected" : ""}>${names[i]}</option>`).join("")}
+      </select>
+      <span class="muted">${layerName ? "Hold it for the second column" : "Gives every button a second action"}</span></div>
+    <div class="bind muted"><span>Button</span><span>Pressed</span><span>${layerName ? `With ${layerName} held` : ""}</span></div>` +
+    BUTTONS.map((b, i) => `<div class="bind" id="bind${i}"><kbd>${names[i]}</kbd>
+      ${control("button_" + b, false)}
+      ${layerName && b !== layer ? control("layer_" + b, true) : "<span></span>"}</div>`).join("");
+  $("#binds .pick")?.focus();
+}
+
+// Fills the suggestions for the name field from what is installed on this Mac.
+async function loadNames(kind) {
+  $("#names").innerHTML = "";
+  try {
+    const names = await (await fetch(kind === "app" ? "/api/apps" : "/api/shortcuts")).json();
+    $("#names").innerHTML = names.map(n => `<option value="${esc(n)}">`).join("");
+  } catch {}
 }
 
 document.addEventListener("change", e => {
-  const button = e.target.dataset.button;
-  if (!button) return;
-  if (e.target.value === "record") { recording = button; e.target.blur(); renderBinds(); return; }
-  recording = null;
-  change("button_" + button, e.target.value);
+  const t = e.target;
+  if (t.dataset.layer !== undefined) { change("layer_button", t.value); return; }
+  if (t.dataset.pick) {
+    const kind = picking?.kind, name = t.value.trim();
+    picking = null;
+    if (kind && name) change(t.dataset.pick, `${kind}:${encodeURIComponent(name)}`);
+    else renderBinds();
+    return;
+  }
+  const key = t.dataset.bind;
+  if (!key) return;
+  recording = picking = null;
+  if (t.value === "record") { recording = key; t.blur(); renderBinds(); return; }
+  if (t.value.startsWith("pick:")) { picking = { key, kind: t.value.slice(5) }; loadNames(picking.kind); renderBinds(); return; }
+  change(key, t.value);
+});
+
+// Leaving the name field empty cancels it.
+document.addEventListener("focusout", e => {
+  if (e.target.dataset?.pick && picking && !e.target.value.trim()) { picking = null; renderBinds(); }
 });
 
 // While recording, the next real key (with whatever modifiers are held) becomes the binding.
 document.addEventListener("keydown", e => {
+  if (picking && e.key === "Escape") { picking = null; renderBinds(); return; }
   if (!recording) return;
   e.preventDefault();
   if (["Meta", "Shift", "Alt", "Control"].includes(e.key)) return;
-  const button = recording;
+  const target = recording;
   recording = null;
   const key = KEYS[e.code];
   const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
@@ -352,7 +422,7 @@ document.addEventListener("keydown", e => {
   const mods = [e.metaKey && "cmd", e.shiftKey && "shift", e.altKey && "opt", e.ctrlKey && "ctrl"].filter(Boolean);
   // Shortcuts fire once; plain keys behave like a held key.
   const mode = e.metaKey || e.altKey || e.ctrlKey ? "tap" : "hold";
-  change("button_" + button, `key:${[...mods, key[0]].join("+")}:${mode}`);
+  change(target, `key:${[...mods, key[0]].join("+")}:${mode}`);
 }, true);
 
 let cfg = {}, defaults = {}, pending = {}, timer = 0;
