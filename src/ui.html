@@ -245,7 +245,7 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const STICK = [
   ["max_speed", "Max speed", 100, 4000, 50, v => v + " px/s"],
   ["deadzone", "Deadzone", 0, 0.5, 0.01, v => Math.round(v * 100) + "%"],
-  ["curve", "Acceleration", 1, 4, 0.1, v => (+v).toFixed(1) + (v == 1 ? " linear" : "×")],
+  ["curve", "Acceleration", 1, 16, 0.1, v => (+v).toFixed(1) + (v == 1 ? " linear" : "×")],
   ["smoothing_ms", "Smoothing", 0, 300, 10, v => v + " ms"],
 ];
 const FORMAT = {
